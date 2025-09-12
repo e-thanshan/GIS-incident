@@ -41,6 +41,31 @@ $$;
 
 -----------------------
 
+CREATE OR REPLACE FUNCTION set_vertex_id()
+RETURNS TRIGGER AS $$
+BEGIN
+    -- Find the nearest vertex and set vertex_id
+    SELECT w.id INTO NEW.vertex_id
+    FROM ways_vertices_pgr w
+    ORDER BY NEW.point <-> w.the_geom
+    LIMIT 1;
+    
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+-- Create the trigger
+CREATE TRIGGER trigger_set_pothole_vertex_id
+    BEFORE INSERT ON potholes
+    FOR EACH ROW
+    EXECUTE FUNCTION set_vertex_id();
+
+CREATE TRIGGER trigger_set_center_vertex_id
+    BEFORE INSERT ON centers
+    FOR EACH ROW
+    EXECUTE FUNCTION set_vertex_id();
+	
+
 
 create or replace function getOptimal()
 returns table(geojson text)
@@ -72,14 +97,14 @@ join lateral (
 group by centerId;
 
 return query
--- calculate TSP order using dijkstra cost matrix
+-- calculate TSP order using a star cost matrix
 with tsporder as (
 	select vertices.centerId, tsp.seq, tsp.node
 	from temp_vertices vertices
 	join lateral (
 		SELECT * FROM pgr_TSP (
-			'SELECT * FROM pgr_dijkstraCostMatrix (
-				''SELECT gid as id, source, target, cost, reverse_cost FROM ways'',
+			'SELECT * FROM pgr_aStarCostMatrix (
+				''SELECT gid as id, source, target, cost, reverse_cost, x1, y1, x2, y2 FROM ways'',
 				(SELECT vertexIds FROM temp_vertices WHERE centerId = ' || vertices.centerId || '),
 				false
 			)'
@@ -103,11 +128,9 @@ pairs as (
 paths as (
 	select p.*, r.edge from pairs p
 	join lateral (
-		select * from pgr_dijkstra (
-			'select gid as id, source, target, cost, reverse_cost from ways',
-			from_node,
-			to_node,
-			false
+		SELECT * FROM pgr_aStar(
+		  'SELECT gid as id, source, target, cost, reverse_cost, x1, y1, x2, y2 FROM ways',
+		  from_node, to_node, false
 		)
 	) r on true
 )
